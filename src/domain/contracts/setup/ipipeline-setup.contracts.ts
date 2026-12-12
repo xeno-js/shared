@@ -15,8 +15,8 @@ export interface IPipelineSetup<TRegistry extends XenoRegistry = XenoRegistry> {
   set idempotencyOpts(options: IdempotencyOptions)
   get idempotencyOpts(): Optional<IdempotencyOptions>
 
-  set identityEnrichmentOpts(options: IdentityEnrichmentOptions)
-  get identityEnrichmentOpts(): Optional<IdentityEnrichmentOptions>
+  set identityEnrichmentOpts(options: IdentityEnrichmentOptions<TRegistry>)
+  get identityEnrichmentOpts(): Optional<IdentityEnrichmentOptions<TRegistry>>
 
   /**
    * Add a behavior to the pipeline that will be applied to all requests.

@@ -167,9 +167,10 @@ export interface AuthorizationOptions<TRegistry extends XenoRegistry = XenoRegis
 /**
  * @description Configuration for identity enrichment. Strategies run before each command or query is handled, after authentication and before authorization.
  */
-export interface IdentityEnrichmentOptions {
+export interface IdentityEnrichmentOptions<TRegistry extends XenoRegistry = XenoRegistry> {
   /**
    * Global strategy applied to every command and query that has no intent-specific strategy. Defaults to a noop strategy that leaves the identity unchanged.
    */
-  strategy?: Optional<IStrategy<Identity>>
+  strategy?:
+    Optional<IStrategy<Identity>> | ((container: IServiceScope<TRegistry>) => IStrategy<Identity>)
 }
