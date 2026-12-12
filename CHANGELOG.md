@@ -1,5 +1,3 @@
-# [5.3.0](https://github.com/xeno-js/xeno-shared/compare/v5.4.0...v5.3.0) (2026-12-12)
-
 # [5.4.0](https://github.com/xeno-js/xeno-shared/compare/v1.0.0...v5.4.0) (2026-12-12)
 
 ### Bug Fixes
