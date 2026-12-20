@@ -43,6 +43,8 @@ export interface MiddlewareConfig {
   trustedIpHeader?: Optional<string>
   /** List of trusted proxies (default: []) */
   trustedProxies?: string[]
+  /** Whether to trust the 'Forwarded' header even if the socket IP is present (default: false) */
+  trustedForwardedWithoutSocket?: boolean
   /** Name of the cookie used for authentication (default: 'sb-access-token') */
   authCookieName?: string
 }

@@ -1,5 +1,7 @@
 import { STATUS_CODES } from '../constants/error.constants'
 import type {
+  BinaryResponseBody,
+  ContentDisposition,
   Dictionary,
   ErrorResponseDto,
   HttpHeaders,
@@ -11,6 +13,16 @@ import type {
 import { DateHelper } from './date.utils'
 import { Guards } from './guards.utils'
 import { StringHelper } from './string.utils'
+
+/**
+ * @description Signals that a request body exceeds its configured byte limit.
+ */
+export class PayloadTooLargeError extends Error {
+  constructor() {
+    super('Request body exceeds the configured byte limit')
+    this.name = 'PayloadTooLargeError'
+  }
+}
 
 /**
  * @description This module provides utility functions for handling HTTP-related tasks, such as normalizing HTTP headers. It includes a single function, `normalizeHeaders`, which takes an input of unknown type and returns an object with normalized header values. The function ensures that all header values are converted to strings, and if a header value is an array, it joins the elements into a single string separated by commas. This utility is useful for ensuring consistent header formats when working with various HTTP client libraries.
@@ -32,6 +44,30 @@ import { StringHelper } from './string.utils'
    * @link https://github.com/xeno-js/xeno-js 
    */
 export const HttpHelper = Object.freeze({
+  /**
+   * @description Checks a received byte count or Content-Length against a request-body limit.
+   * @param size A non-negative safe integer byte count or a decimal Content-Length.
+   * @param maxBodyBytes The non-negative safe integer limit in bytes.
+   * @throws {RangeError} If either value is invalid.
+   * @throws {PayloadTooLargeError} If the size exceeds the limit.
+   */
+  assertBodySizeWithinLimit(size: number | string, maxBodyBytes: number): void {
+    if (!Guards.isNumber(maxBodyBytes) || !Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 0) {
+      throw new RangeError('maxBodyBytes must be a non-negative safe integer')
+    }
+
+    if (Guards.isString(size)) {
+      if (!/^[0-9]+$/.test(size)) throw new RangeError('Content-Length must be a decimal integer')
+      if (BigInt(size) > BigInt(maxBodyBytes)) throw new PayloadTooLargeError()
+      return
+    }
+
+    if (!Guards.isNumber(size) || !Number.isSafeInteger(size) || size < 0) {
+      throw new RangeError('Body size must be a non-negative safe integer')
+    }
+    if (size > maxBodyBytes) throw new PayloadTooLargeError()
+  },
+
   /**
    * @description A function that masks the IP address in the given headers object.
    * @param ip The IP address to mask.
@@ -86,6 +122,19 @@ export const HttpHelper = Object.freeze({
     return normalized
   },
   /**
+   * @description Sets a header, replacing all existing case-insensitive matches.
+   * @param headers Existing headers.
+   * @param name Header name to set.
+   * @param value Header value to set.
+   * @returns A new header dictionary.
+   */
+  setHeader<T>(headers: Dictionary<T>, name: string, value: T): Dictionary<T> {
+    const filtered = Object.fromEntries(
+      Object.entries(headers).filter(([key]) => key.toLowerCase() !== name.toLowerCase()),
+    )
+    return { ...filtered, [name]: value }
+  },
+  /**
    * @description Sanitizes the origin URL by parsing it and extracting the origin part. If the URL is not valid or cannot be parsed or does not contain an origin, it returns undefined.
    * @param url The URL to be sanitized.
    * @returns The sanitized origin URL or undefined if the URL is not valid or cannot be parsed or does not contain an origin.
@@ -134,11 +183,81 @@ export const HttpHelper = Object.freeze({
     return {
       status,
       ok: true,
-      headers: {
-        ...customHeaders,
-        'Content-Type': ['application/json'],
-      },
+      headers: HttpHelper.setHeader<HttpHeaders[string]>(customHeaders, 'Content-Type', [
+        'application/json',
+      ]),
       data: successPayload,
+    }
+  },
+
+  /**
+   * @description Builds a Content-Disposition header value with path separators replaced in both filenames. The ASCII `filename` is a fallback; `filename*` uses UTF-8 (RFC 5987).
+   * @param fileName Name suggested to the client; must not be empty.
+   * @param disposition Whether the browser displays the file inline or downloads it as an attachment.
+   * @returns The header value, e.g. `attachment; filename="a_b.pdf"; filename*=UTF-8''a%20b.pdf`.
+   *
+   * @author Xeno
+   * @version 1.0.0
+   * @since 2025-09-30
+   * @link https://github.com/xeno-js/xeno-js
+   */
+  contentDisposition(fileName: string, disposition: ContentDisposition = 'attachment'): string {
+    Guards.throwIfNullOrEmpty(fileName, 'File name must not be empty')
+    if (disposition !== 'inline' && disposition !== 'attachment') {
+      throw new Error('Content-Disposition must be inline or attachment')
+    }
+
+    const safeName = fileName.replace(/[\\/]/g, '_')
+    const asciiName = safeName.replace(/[^\x20-\x7e]|["\\]/g, '_')
+    const encodedName = encodeURIComponent(safeName).replace(
+      /['()*]/g,
+      (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+    )
+
+    return `${disposition}; filename="${asciiName}"; filename*=UTF-8''${encodedName}`
+  },
+
+  /**
+   * @description Creates a binary success response without consuming or copying its body. Adds X-Content-Type-Options: nosniff unless a custom value is provided.
+   * @param data Bytes or a Web ReadableStream of bytes to send to the client.
+   * @param contentType Media type of the response.
+   * @param status HTTP status code, defaulting to 200.
+   * @param customHeaders Additional response headers.
+   * @returns A response whose binary body is held in the success payload.
+   *
+   * @author Xeno
+   * @version 1.0.0
+   * @since 2025-09-30
+   * @link https://github.com/xeno-js/xeno-js
+   */
+  binary(
+    data: BinaryResponseBody,
+    contentType: string,
+    status = 200,
+    customHeaders: HttpHeaders = {},
+  ): ResponseDto<BinaryResponseBody> {
+    Guards.throwIfNullOrEmpty(contentType, 'Content-Type must not be empty')
+    if (!HttpHelper.isValidContentType(contentType)) {
+      throw new Error('Content-Type must be a valid media type')
+    }
+
+    const hasContentTypeOptions = Object.entries(customHeaders).some(
+      ([name, value]) => name.toLowerCase() === 'x-content-type-options' && Guards.isDefined(value),
+    )
+    const safeHeaders = hasContentTypeOptions
+      ? customHeaders
+      : HttpHelper.setHeader<HttpHeaders[string]>(customHeaders, 'X-Content-Type-Options', [
+          'nosniff',
+        ])
+    const headers = HttpHelper.setHeader<HttpHeaders[string]>(safeHeaders, 'Content-Type', [
+      contentType,
+    ])
+    const response = HttpHelper.success(data, status, {}, headers)
+
+    return {
+      ...response,
+      bodyFormat: 'binary',
+      headers: { ...response.headers, 'Content-Type': [contentType] },
     }
   },
 
@@ -174,19 +293,25 @@ export const HttpHelper = Object.freeze({
       timestamp: DateHelper.toISOString(new Date()),
     }
 
+    const defaultHeaders: HttpHeaders = {
+      'Content-Type': ['application/json'],
+      'X-Correlation-Id': [dto.correlationId],
+      'X-Request-Id': [dto.requestId],
+      'X-Span-Id': [dto.spanId ?? ''],
+      'Cache-Control': ['no-store, no-cache, must-revalidate, proxy-revalidate'],
+      'Pragma': ['no-cache'],
+      'Expires': ['0'],
+    }
+
+    const headers = Object.entries(customHeaders ?? {}).reduce<HttpHeaders>(
+      (acc, [key, value]) => HttpHelper.setHeader(acc, key, value),
+      defaultHeaders,
+    )
+
     return {
       status,
       ok: false,
-      headers: {
-        'Content-Type': ['application/json'],
-        'X-Correlation-Id': [dto.correlationId],
-        'X-Request-Id': [dto.requestId],
-        'X-Span-Id': [dto.spanId ?? ''],
-        'Cache-Control': ['no-store, no-cache, must-revalidate, proxy-revalidate'],
-        'Pragma': ['no-cache'],
-        'Expires': ['0'],
-        ...(customHeaders ?? {}),
-      },
+      headers,
       data: errorPayload,
     }
   },
@@ -296,5 +421,25 @@ export const HttpHelper = Object.freeze({
 
   isValidMediaType(mediaType: string): boolean {
     return /^[!#$%&'*+\-.^_`|~0-9a-z]+\/[!#$%&'*+\-.^_`|~0-9a-z]+$/.test(mediaType)
+  },
+
+  /**
+   * @description Validates a Content-Type including optional token or quoted parameters.
+   * @param contentType The complete Content-Type header value.
+   * @returns True if the header contains a media type and valid parameters without control characters.
+   */
+  isValidContentType(contentType: string): boolean {
+    if ([...contentType].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
+      return false
+    }
+
+    const separator = contentType.indexOf(';')
+    const mediaType = (separator === -1 ? contentType : contentType.slice(0, separator)).trim()
+    if (!HttpHelper.isValidMediaType(mediaType.toLowerCase())) return false
+
+    const parameters = separator === -1 ? '' : contentType.slice(separator)
+    return /^(?: *; *[!#$%&'*+\-.^_`|~0-9A-Za-z]+ *= *(?:[!#$%&'*+\-.^_`|~0-9A-Za-z]+|"(?:[\x20-\x21\x23-\x5b\x5d-\x7e]|\\[\x20-\x7e])*"))* *$/.test(
+      parameters,
+    )
   },
 } as const)

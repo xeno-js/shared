@@ -3,6 +3,11 @@ import type { HttpHeaders } from './http.types'
 import type { IPaginatedResult } from './pagination.types'
 
 /**
+ * @description Binary response data, either buffered in memory or streamed using Web Streams.
+ */
+export type BinaryResponseBody = Uint8Array | ReadableStream<Uint8Array>
+
+/**
  * @file api-response.types.ts
  * @description Defines types related to API responses, including the structure of successful and error responses returned by the server.
 
@@ -47,6 +52,8 @@ export interface ResponseDto<T = unknown> {
    * @link https://github.com/xeno-js/xeno-js
    */
   headers: HttpHeaders
+  /** @description Identifies a binary success whose inner data must be sent without the JSON envelope. */
+  bodyFormat?: 'binary'
   /** @description The payload of the API response, which can either be a successful response containing the expected data or an error response containing details about the failure. The structure of this field depends on whether the API call was successful or resulted in an error.
    *
    * @author Xeno

@@ -22,6 +22,9 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 
    */
 export type HttpHeaders = Dictionary<Optional<string | string[]>>
 
+/** Disposition of a file response: shown inline by the browser or downloaded as an attachment. */
+export type ContentDisposition = 'inline' | 'attachment'
+
 /**
  * @description Query string value accepted by the HTTP contract.
 
